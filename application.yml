@@ -1,0 +1,11 @@
+spring:
+  application:
+    name: mini-banking-ledger
+  data:
+    mongodb:
+      uri: "mongodb+srv://ledger-app:qwerty1234@cluster0.cihdlwk.mongodb.net/bankdb?retryWrites=true&w=majority"
+
+logging:
+  level:
+    org.springframework.data.mongodb.core.MongoTemplate: DEBUG
+    org.mongodb.driver: DEBUG

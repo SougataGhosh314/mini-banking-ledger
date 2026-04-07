@@ -3,7 +3,7 @@ spring:
     name: mini-banking-ledger
   data:
     mongodb:
-      uri: "mongodb+srv://ledger-app:qwerty1234@cluster0.cihdlwk.mongodb.net/bankdb?retryWrites=true&w=majority"
+      uri: ${MONGO_URI}
 
 logging:
   level:

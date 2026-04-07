@@ -12,7 +12,7 @@ public class MongoConfig {
     public MongoClient mongoClient() {
         System.out.println("USING MANUAL MONGO URI");
         return MongoClients.create(
-            "mongodb+srv://ledger-app:qwerty1234@cluster0.cihdlwk.mongodb.net/bankdb?retryWrites=true&w=majority"
+                System.getenv("MONGO_URI")
         );
     }
 }

@@ -1,12 +1,18 @@
 package org.sougata.custom.minibankingledger.service;
 
 import lombok.RequiredArgsConstructor;
+import org.sougata.custom.minibankingledger.exception.InsufficientFundsException;
 import org.sougata.custom.minibankingledger.model.Account;
 import org.sougata.custom.minibankingledger.model.Transaction;
 import org.sougata.custom.minibankingledger.repository.AccountRepository;
 import org.sougata.custom.minibankingledger.repository.TransactionRepository;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 
@@ -27,56 +33,91 @@ public class AccountService {
 
     // ✅ DEPOSIT
     public Account deposit(String accountId, double amount) {
-        if (amount <= 0) throw new RuntimeException("Amount must be positive");
+        if (amount <= 0) throw new RuntimeException("Invalid amount");
 
-        Account acc = accountRepo.findById(accountId)
-                .orElseThrow(() -> new RuntimeException("Account not found"));
+        Query query = new Query(Criteria.where("_id").is(accountId));
+        Update update = new Update().inc("balance", amount);
 
-        acc.setBalance(acc.getBalance() + amount);
-        accountRepo.save(acc);
+        Account updated = mongoTemplate.findAndModify(
+                query,
+                update,
+                FindAndModifyOptions.options().returnNew(true),
+                Account.class
+        );
+
+        if (updated == null) {
+            throw new RuntimeException("Account not found");
+        }
 
         saveTxn(null, accountId, amount, "DEPOSIT");
-        return acc;
+        return updated;
     }
 
     // ✅ WITHDRAW
     public Account withdraw(String accountId, double amount) {
-        if (amount <= 0) throw new RuntimeException("Amount must be positive");
+        if (amount <= 0) throw new RuntimeException("Invalid amount");
 
-        Account acc = accountRepo.findById(accountId)
-                .orElseThrow(() -> new RuntimeException("Account not found"));
+        Query query = new Query(
+                Criteria.where("_id").is(accountId)
+                        .and("balance").gte(amount) // 🔥 critical
+        );
 
-        if (acc.getBalance() < amount) {
-            throw new RuntimeException("Insufficient funds");
+        Update update = new Update().inc("balance", -amount);
+
+        Account updated = mongoTemplate.findAndModify(
+                query,
+                update,
+                FindAndModifyOptions.options().returnNew(true),
+                Account.class
+        );
+
+        if (updated == null) {
+            throw new InsufficientFundsException();
         }
 
-        acc.setBalance(acc.getBalance() - amount);
-        accountRepo.save(acc);
-
         saveTxn(accountId, null, amount, "WITHDRAW");
-        return acc;
+        return updated;
     }
 
     // ✅ TRANSFER
+    @Transactional
     public void transfer(String fromId, String toId, double amount) {
-        if (amount <= 0) throw new RuntimeException("Amount must be positive");
-        if (fromId.equals(toId)) throw new RuntimeException("Cannot transfer to same account");
+        if (amount <= 0) throw new RuntimeException("Invalid amount");
+        if (fromId.equals(toId)) throw new RuntimeException("Same account");
 
-        Account from = accountRepo.findById(fromId)
-                .orElseThrow(() -> new RuntimeException("From account not found"));
+        // 🔻 withdraw atomically
+        Query withdrawQuery = new Query(
+                Criteria.where("_id").is(fromId)
+                        .and("balance").gte(amount)
+        );
 
-        Account to = accountRepo.findById(toId)
-                .orElseThrow(() -> new RuntimeException("To account not found"));
+        Update withdrawUpdate = new Update().inc("balance", -amount);
 
-        if (from.getBalance() < amount) {
-            throw new RuntimeException("Insufficient funds");
+        Account from = mongoTemplate.findAndModify(
+                withdrawQuery,
+                withdrawUpdate,
+                FindAndModifyOptions.options().returnNew(true),
+                Account.class
+        );
+
+        if (from == null) {
+            throw new InsufficientFundsException();
         }
 
-        from.setBalance(from.getBalance() - amount);
-        to.setBalance(to.getBalance() + amount);
+        // 🔺 deposit
+        Query depositQuery = new Query(Criteria.where("_id").is(toId));
+        Update depositUpdate = new Update().inc("balance", amount);
 
-        accountRepo.save(from);
-        accountRepo.save(to);
+        Account to = mongoTemplate.findAndModify(
+                depositQuery,
+                depositUpdate,
+                FindAndModifyOptions.options().returnNew(true),
+                Account.class
+        );
+
+        if (to == null) {
+            throw new RuntimeException("Target account not found");
+        }
 
         saveTxn(fromId, toId, amount, "TRANSFER");
     }
